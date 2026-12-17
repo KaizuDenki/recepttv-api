@@ -3,7 +3,7 @@
 電子カルテ、レセコン、予約システム、自作のツールなどから、Recept TV に
 受付番号の呼び出しを出す見本です。Python 標準ライブラリだけで動きます。
 Calls a reception number on a Recept TV from another system, using only the
-LAN API Display scope .
+LAN API Display scope.
 
 ## 使い方
 
@@ -51,4 +51,4 @@ curl -X POST http://192.168.1.100:7979/api/v1/notifications \
 
 AI に「このスクリプトを参考に、うちの○○から呼び出せるようにして」と頼むと作りやすいです。
 
-仕様: [`openapi.yaml`](../openapi.yaml)
+仕様: [`openapi.yaml`](../../openapi.yaml)

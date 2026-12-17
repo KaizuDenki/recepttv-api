@@ -164,7 +164,7 @@ paths:
       security:
       - ClientToken: []
       description: 'One waiting item''s own result for a kiosk client: its number,
-        print state, groups ahead and, once ADR 0060 is implemented, the wait estimate.
+        print state, groups ahead and the wait estimate.
         The id is the client-generated UUID used as the create idempotency key, so
         it is not enumerable; within the lanes this client was granted, knowing another
         item''s id lets it read that item''s number and print state. An item in a
@@ -878,7 +878,7 @@ components:
         waitEstimateEnabled:
           type: boolean
           default: false
-          description: ADR 0060. Facility-wide switch for the estimated wait. The
+          description: Facility-wide switch for the estimated wait. The
             TV computes it and only a kiosk renders it, on the visitor's own screen
             after issuing a number. Off by default.
         minutesPerGroup:
@@ -887,7 +887,7 @@ components:
             type: integer
             minimum: 1
             maximum: 60
-          description: ADR 0060. Lane id to minutes per waiting group. A lane with
+          description: Lane id to minutes per waiting group. A lane with
             no entry shows no estimate. Deleting a lane removes its entry.
     RelayConnectionState:
       type: string
@@ -934,7 +934,7 @@ components:
       additionalProperties: false
       required:
       - kind
-      description: ADR 0060's result. Absent while that slice is unimplemented or
+      description: The estimated wait. Absent while that slice is unimplemented or
         when the facility flag is off, which reads as "no estimate".
       properties:
         kind:

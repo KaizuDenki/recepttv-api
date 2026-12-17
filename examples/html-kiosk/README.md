@@ -3,7 +3,7 @@
 Recept TV の LAN API（Kiosk スコープ）だけで動く、来院者用の受付画面の見本です。
 1 ファイル、ビルド不要、外部ライブラリなし。自由に作り替えてください。
 A single-file sample of a visitor self-ticket screen using only the Recept TV
-LAN API Kiosk scope .
+LAN API Kiosk scope.
 
 ## 必要なもの
 
@@ -41,4 +41,4 @@ LAN API Kiosk scope .
 - 画面の固定（ほかの操作をさせない）は、端末の画面固定やキオスク用ブラウザーで行ってください。
 - テレビとの通信は LAN 内の暗号化なし HTTP です。token で発券以外はできませんが、
   信頼できる LAN で使ってください。
-- 仕様: [`openapi.yaml`](../openapi.yaml)
+- 仕様: [`openapi.yaml`](../../openapi.yaml)
