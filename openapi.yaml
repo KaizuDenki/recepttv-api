@@ -1,0 +1,1108 @@
+---
+openapi: 3.1.0
+info:
+  title: Recept TV LAN API (public subset)
+  version: 1.0.0
+  description: 'The part of the Recept TV LAN API that third-party kiosks and integrations
+    use: requesting a client grant, the Kiosk scope and the Display scope.
+    Served by one Recept TV on the facility LAN at http://<tv-address>:7979/api/v1.
+    Send reception numbers only, never patient names or clinical data.'
+servers:
+- url: http://{tv}:7979/api/v1
+  variables:
+    tv:
+      default: 192.168.1.100
+x-cors:
+  allowOrigin: "*"
+  allowMethods:
+  - GET
+  - POST
+  - PUT
+  - DELETE
+  - OPTIONS
+  allowHeaders:
+  - Content-Type
+  - Authorization
+  - X-Recept-Api-Key
+  - X-Recept-Settings-Revision
+  - X-Recept-Include-Printer
+  exposeHeaders:
+  - X-Recept-Settings-Revision
+paths:
+  "/health":
+    get:
+      tags:
+      - Status
+      operationId: getHealth
+      responses:
+        '200':
+          description: Receiver is running.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/HealthResponse"
+  "/clients/requests":
+    post:
+      operationId: requestLanClientGrant
+      security: []
+      description: The only unauthenticated write on this API.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - name
+              - scope
+              properties:
+                name:
+                  type: string
+                  maxLength: 64
+                  description: Self-declared name shown to staff
+                  not a verified identity.: 
+                scope:
+                  "$ref": "#/components/schemas/ClientScope"
+      responses:
+        '201':
+          description: Pending request created. The token is returned here and never
+            again.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ClientRequestCreated"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '429':
+          description: Too many pending requests; try again later.
+  "/clients/requests/self":
+    get:
+      operationId: getOwnLanClientGrant
+      security:
+      - ClientToken: []
+      description: A client reads its own request state with its token, including
+        while pending.
+      responses:
+        '200':
+          description: Own request state.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ClientGrantState"
+        '401':
+          description: No bearer token.
+        '403':
+          description: grant_revoked
+  "/kiosk/lanes":
+    get:
+      operationId: getKioskLanes
+      security:
+      - ClientToken: []
+      description: The Kiosk scope's dedicated read. Returns only the lanes this client
+        was granted, each with its waiting count, and the kiosk form with a count
+        per choice. It never returns the tray board or another client's lanes.
+      responses:
+        '200':
+          description: Granted lanes and the kiosk form.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/KioskLanes"
+        '403':
+          "$ref": "#/components/responses/ClientScopeRefused"
+  "/kiosk/reception":
+    post:
+      operationId: issueKioskReceptionTicket
+      description: LAN operation. The TV creates one numbered item and queues one
+        ticket to the selected print host for a new ID only. Board display overflow
+        does not reject a new item.
+      security:
+      - ClientToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - id
+              - laneId
+              properties:
+                id:
+                  type: string
+                laneId:
+                  type: string
+                adults:
+                  type: integer
+                  minimum: 0
+                  maximum: 30
+                children:
+                  type: integer
+                  minimum: 0
+                  maximum: 30
+                categoryId:
+                  type: string
+      responses:
+        '200':
+          description: Existing item for this ID; no new number or print job.
+        '201':
+          description: New item committed; response includes printState.
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '403':
+          description: ClientScopeRefused, lane_not_granted, or print_host_unavailable
+            before numbering.
+        '409':
+          "$ref": "#/components/responses/Conflict"
+  "/kiosk/status/{id}":
+    get:
+      operationId: getKioskItemStatus
+      security:
+      - ClientToken: []
+      description: 'One waiting item''s own result for a kiosk client: its number,
+        print state, groups ahead and, once ADR 0060 is implemented, the wait estimate.
+        The id is the client-generated UUID used as the create idempotency key, so
+        it is not enumerable; within the lanes this client was granted, knowing another
+        item''s id lets it read that item''s number and print state. An item in a
+        lane outside the grant answers 404. This narrower gap is recorded as a known
+        limitation in reception-kiosk.md rather than enforced per client.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The item's own result.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/KioskItemStatus"
+        '403':
+          "$ref": "#/components/responses/ClientScopeRefused"
+        '404':
+          description: No such item.
+  "/notifications":
+    post:
+      tags:
+      - Notifications
+      operationId: createNotification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateNotificationRequest"
+      responses:
+        '200':
+          description: While the original row remains in local history, a retry with
+            its client ID and the same normalized display fields returns the original
+            receipt without redisplay.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/CreateNotificationResponse"
+        '201':
+          description: Notification accepted and displayed or queued for display.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/CreateNotificationResponse"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '403':
+          "$ref": "#/components/responses/ClientScopeRefused"
+        '409':
+          description: Client ID conflicts with an existing call or the TV currently
+            refuses the write.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/OverlayUnavailable"
+  "/call-tray/items":
+    post:
+      tags:
+      - CallTray
+      operationId: createCallTrayItem
+      description: Appends a waiting item to its destination lane without displaying,
+        speaking, or creating notification history. When number is omitted, the TV
+        assigns and advances its facility-wide counter. An explicit number is a manual
+        override and does not advance the counter.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateCallTrayItemRequest"
+      responses:
+        '200':
+          description: The ID matches a retained card's current destination and, when
+            supplied, current number. Returns the current card without adding another,
+            advancing numbering or scheduling another original ticket. Other inputs
+            do not participate in this comparison.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/CallTrayItem"
+        '201':
+          description: Waiting item created.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/CallTrayItem"
+        '400':
+          "$ref": "#/components/responses/BadRequest"
+        '403':
+          "$ref": "#/components/responses/ClientScopeRefused"
+        '409':
+          "$ref": "#/components/responses/Conflict"
+  "/settings/lanes":
+    get:
+      tags:
+      - Settings
+      operationId: getLaneSettings
+      description: Returns the ordered TV-owned destination directory and the call
+        flow its lanes belong to. When nothing has been configured, or the stored
+        flow cannot be read, the TV migrates its current lane directory into a flow
+        rather than returning a placeholder; see CallFlow. Read access uses the same
+        trusted-LAN boundary as tray operation.
+      responses:
+        '200':
+          headers:
+            X-Recept-Settings-Revision:
+              "$ref": "#/components/headers/SettingsRevision"
+          description: Current lane suggestions or installer-confirmed directory,
+            with its flow.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/LaneSettings"
+components:
+  headers:
+    SettingsRevision:
+      description: Opaque revision of the settings resource in this response. Send
+        it back unchanged in the X-Recept-Settings-Revision request header when writing
+        that resource. Do not parse, compare for order, or construct it. See settings-revision.md.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+  responses:
+    BadRequest:
+      description: Invalid JSON or field validation failure.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/ErrorResponse"
+    ClientScopeRefused:
+      description: The presented client token is not usable for this call. The body
+        carries one of grant_pending, grant_revoked or scope_denied.
+    Unauthorized:
+      description: Missing or incorrect TV management key.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: Idempotency conflict, stale revision, duplicate active number,
+        busy lane, invalid status transition, or bounded tray capacity reached.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/ErrorResponse"
+    OverlayUnavailable:
+      description: The TV cannot display calls until overlay permission is granted.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/ErrorResponse"
+  schemas:
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - status
+      - serviceEnabled
+      - overlayPermission
+      - overlaySupported
+      - version
+      - relayState
+      - relaySupported
+      - ttsStatus
+      properties:
+        mirrorSource:
+          description: Present only in accepted mirror mode. The source's public Console
+            locator is not a credential.
+          type:
+          - object
+          - 'null'
+          additionalProperties: false
+          required:
+          - name
+          properties:
+            name:
+              type: string
+            consoleUrl:
+              type:
+              - string
+              - 'null'
+              format: uri
+        managementKeyRetention:
+          type: object
+          additionalProperties: false
+          required:
+          - mode
+          - hours
+          properties:
+            mode:
+              type: string
+              enum:
+              - timed
+              - persistent
+            hours:
+              type: integer
+              enum:
+              - 1
+              - 8
+              - 24
+          description: TV-selected limit on this Console remembering a settings code.
+            Missing or unsupported policies default to timed/8. Persistent permits
+            explicit opt-in on a trusted LAN-direct browser, never bypassing TV authentication.
+            Hours applies to timed storage.
+        operationProfile:
+          type: string
+          enum:
+          - calls_and_signage
+          - signage_only
+        callRuntimeState:
+          type: string
+          enum:
+          - active
+          - paused
+        systemRuntimeState:
+          type: string
+          enum:
+          - running
+          - paused
+        agentAdministration:
+          type: boolean
+          default: false
+          description: Queue administration mode (GET/PUT /settings/agent-administration).
+            The Relay reads it here on every administration action and never caches
+            it.
+        deviceProfile:
+          type: string
+          enum:
+          - tray
+          - agent_display
+          default: tray
+          description: 'GET/PUT /settings/device-profile. The Relay reads it on every
+            tool call: in agent_display it calls by direct display and refuses queue
+            tools.'
+        status:
+          type: string
+          enum:
+          - ok
+        serviceEnabled:
+          type: boolean
+        overlayPermission:
+          type: boolean
+        overlaySupported:
+          type: boolean
+          description: Whether this application binary supports drawing call cards
+            over other apps. False for the Amazon standalone release profile.
+        displaySurface:
+          type: string
+          enum:
+          - standalone
+          - overlay
+          default: standalone
+          description: Where the call display renders. standalone renders inside the
+            app's own waiting-display screen and needs no overlay permission; overlay
+            draws over other apps and is ready only when overlayPermission is true.
+        displayHostAttached:
+          type: boolean
+          default: true
+          description: 'Whether a call would appear on the panel now: the screen is
+            interactive and the overlay can draw (overlay) or the waiting display
+            is open (standalone). Informational only; calls are accepted either way
+            (docs/specs/display-settings.md).'
+        openWaitingDisplaySupported:
+          type: boolean
+          default: false
+          description: Whether this receiver implements the LAN-only waiting-display
+            maintenance action.
+        version:
+          type: string
+        relayState:
+          "$ref": "#/components/schemas/RelayConnectionState"
+        relaySupported:
+          type: boolean
+          description: Whether this application binary exposes and runs the optional
+            Cloud Relay client. False for the Amazon standalone release profile.
+        ttsStatus:
+          type: string
+          enum:
+          - initializing
+          - ready
+          - unavailable
+          - shutdown
+          - unknown
+          description: Android TTS readiness for the current speech language (CallDefaults.speechLanguage).
+            Console controls that require speech are disabled unless this value is
+            ready.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 40
+          default: Recept TV
+          description: The operator-facing name of this set; the Console's connection
+            title.
+    ClientScope:
+      type: string
+      enum:
+      - display
+      - kiosk
+      - staff
+      description: 'display: notify, add a waiting item, and read the lane list. kiosk:
+        read the granted lanes and form, issue one waiting item into a granted lane,
+        and read one item''s result. staff: the call and tray operations the Console
+        uses, immediate notification, and the lane list, never the management-key
+        operations.'
+    ClientRequestCreated:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - token
+      - code
+      - scope
+      - state
+      properties:
+        id:
+          type: string
+        token:
+          type: string
+          description: Shown once; the TV keeps only its hash.
+        code:
+          type: string
+          description: Short confirmation code staff compare with the client.
+        scope:
+          "$ref": "#/components/schemas/ClientScope"
+        state:
+          type: string
+          enum:
+          - pending
+    ClientGrantState:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - requestedScope
+      - state
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        requestedScope:
+          "$ref": "#/components/schemas/ClientScope"
+        scope:
+          "$ref": "#/components/schemas/ClientScope"
+          description: The approved scope; absent while pending.
+        state:
+          type: string
+          enum:
+          - pending
+          - granted
+        laneIds:
+          type: array
+          items:
+            type: string
+          description: Kiosk scope only. Empty for other scopes.
+    KioskLanes:
+      type: object
+      additionalProperties: false
+      required:
+      - lanes
+      - form
+      properties:
+        lanes:
+          type: array
+          items:
+            "$ref": "#/components/schemas/KioskLane"
+        form:
+          type: object
+          additionalProperties: false
+          required:
+          - fields
+          - choices
+          - categoryRequired
+          - maxPartySize
+          properties:
+            fields:
+              type: array
+              items:
+                type: string
+                enum:
+                - adults
+                - children
+                - category
+            choices:
+              type: array
+              items:
+                "$ref": "#/components/schemas/KioskChoice"
+            categoryRequired:
+              type: boolean
+            maxPartySize:
+              type: integer
+              minimum: 1
+    KioskItemStatus:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - number
+      - laneId
+      properties:
+        id:
+          type: string
+        number:
+          type: string
+        laneId:
+          type: string
+        printState:
+          type: string
+          nullable: true
+        waitingAhead:
+          type: integer
+          minimum: 0
+          description: Absent once the item is no longer waiting.
+        waitEstimate:
+          "$ref": "#/components/schemas/KioskWaitEstimate"
+    CreateNotificationRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - number
+      - destination
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Optional client-generated idempotency key. Duplicate detection
+            lasts while the original notification remains in bounded local history;
+            deletion or retention pruning releases the key.
+        title:
+          type: string
+          maxLength: 80
+          default: お呼び出し
+        message:
+          type: string
+          maxLength: 240
+        number:
+          type: string
+          minLength: 1
+          maxLength: 20
+          examples:
+          - '12'
+        destination:
+          type: string
+          minLength: 1
+          maxLength: 80
+          examples:
+          - 診察室1
+        priority:
+          type: string
+          enum:
+          - normal
+          - high
+          default: normal
+        durationSeconds:
+          type: integer
+          minimum: 3
+          maximum: 120
+          default: 15
+        sticky:
+          type: boolean
+          default: true
+          description: Accepted and stored for compatibility; no display effect. The
+            large card leaves after durationSeconds and the recent-call grid follows
+            the call tray (docs/specs/call-flow.md).
+        speak:
+          type: boolean
+          default: false
+          description: When true, the TV reads the visible message with installed
+            Japanese Android TTS. A duplicate idempotent retry does not speak again.
+        actor:
+          "$ref": "#/components/schemas/AgentActor"
+    CreateNotificationResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - success
+      - notificationId
+      - receivedAt
+      properties:
+        success:
+          type: boolean
+          const: true
+        notificationId:
+          type: string
+        receivedAt:
+          type: string
+          format: date-time
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - success
+      - code
+      - message
+      properties:
+        success:
+          type: boolean
+          const: false
+        code:
+          type: string
+        message:
+          type: string
+    CreateCallTrayItemRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      anyOf:
+      - required:
+        - destination
+      - required:
+        - laneId
+      allOf:
+      - if:
+          required:
+          - laneId
+        then:
+          properties:
+            held:
+              const: false
+      - if:
+          required:
+          - actor
+        then:
+          properties:
+            printTicket:
+              const: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Client-generated idempotency key for item creation.
+        number:
+          type: string
+          minLength: 1
+          maxLength: 20
+          examples:
+          - '30'
+          description: Manual reception-number override. When omitted, the TV assigns
+            the current facility-wide counter and advances it once.
+        destination:
+          type: string
+          minLength: 1
+          maxLength: 80
+          examples:
+          - 診察室1
+          description: A callable lane name, resolved to its lane. The reserved `受付`
+            flow origin is rejected when `held` is false. When `held` is true, this
+            is only the display label and no lane is involved.
+        held:
+          type: boolean
+          default: false
+          description: 'Create the card parked in the holding area instead of waiting
+            in a lane: reception knows this person needs a decision before a door.
+            Like every creation, nothing displays or speaks.'
+        laneId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable callable lane. If destination is also supplied it must
+            name the same lane. Not valid for a held card.
+        printTicket:
+          type: boolean
+          default: false
+          description: Request one original ticket after a new card commits. A matching
+            create replay never queues another ticket.
+        actor:
+          "$ref": "#/components/schemas/AgentActor"
+    CallTrayItem:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - number
+      - destination
+      - laneId
+      - status
+      - revision
+      - queuedAt
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+        number:
+          type: string
+        printState:
+          "$ref": "#/components/schemas/TicketPrintState"
+        destination:
+          type: string
+        laneId:
+          type: string
+          description: The id of the lane `destination` names -- the join key (docs/specs/call-flow.md
+            "Cards Reference A Lane By Id"). Server-resolved on create; required and
+            client- supplied on update (see UpdateCallTrayItemRequest.laneId). `destination`
+            stays the display name a later lane rename must not rewrite in history.
+        status:
+          "$ref": "#/components/schemas/CallTrayStatus"
+        revision:
+          type: integer
+          minimum: 1
+        queuedAt:
+          type: string
+          format: date-time
+        queueOrder:
+          type: integer
+          description: Lane-queue position key, smallest first. Seeded from arrival
+            time and rewritten only by an operator's reorder -- queuedAt keeps meaning
+            when the person arrived.
+        lastCalledAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        lastNotificationId:
+          type:
+          - string
+          - 'null'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        heldForStageIndex:
+          type: integer
+          minimum: 1
+          description: 'Only present while `status` is `held`, and only when the card
+            reached the holding area by completing into a stage that holds several
+            lanes (docs/specs/call-flow.md "Hold And Cancel"): the index of that destination
+            stage, for the Console to tint the card with its colour. Absent for a
+            card parked by hand, which carries no colour, and absent for every non-held
+            card.'
+    LaneSettings:
+      type: object
+      additionalProperties: false
+      required:
+      - destinations
+      - configured
+      properties:
+        destinations:
+          type: array
+          minItems: 1
+          maxItems: 12
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 80
+          description: Ordered callable lane labels. The reserved `受付` flow origin
+            is not included; new call-tray items must select one of these lanes.
+        destinationIds:
+          type: array
+          minItems: 1
+          maxItems: 12
+          uniqueItems: true
+          description: Stable machine identifiers aligned by index with destinations.
+            Renaming or reordering a label preserves its identifier. Legacy requests
+            may omit this field; the TV reconciles existing labels and generates IDs
+            for new entries.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: "^[a-z0-9](?:[a-z0-9-]{0,126}[a-z0-9])?$"
+        configured:
+          type: boolean
+          description: True after an installer explicitly saves initial setup.
+        flow:
+          allOf:
+          - "$ref": "#/components/schemas/CallFlow"
+          description: The ordered stage sequence lanes belong to. Always present
+            in a response. May be omitted in a PUT request or inside a settings backup's
+            lanes section; see updateLaneSettings and SettingsBackup.
+        audioOverrides:
+          type: object
+          default: {}
+          description: Optional per-lane overrides keyed by stable destinationId.
+            Missing lanes inherit CallDefaults; assigning a different chime is never
+            required. Rename and reorder preserve an override, while deleting the
+            lane removes it.
+          propertyNames:
+            pattern: "^[a-z0-9](?:[a-z0-9-]{0,126}[a-z0-9])?$"
+          additionalProperties:
+            "$ref": "#/components/schemas/CallAudioSelection"
+        destinationReadings:
+          type: object
+          default: {}
+          description: Optional spoken readings keyed by stable destinationId, e.g.
+            exam-room-1 -> しんさつしついち. The call template speaks the reading in place
+            of the destination name; the display and an explicit notification message
+            are unchanged. The TV trims each value and rejects a blank, multi-line,
+            or over-80-character one. Like audioOverrides, a PUT that omits it clears
+            every reading, and deleting a lane removes its reading.
+          propertyNames:
+            pattern: "^[a-z0-9](?:[a-z0-9-]{0,126}[a-z0-9])?$"
+          additionalProperties:
+            type: string
+            minLength: 1
+            maxLength: 80
+        waitEstimateEnabled:
+          type: boolean
+          default: false
+          description: ADR 0060. Facility-wide switch for the estimated wait. The
+            TV computes it and only a kiosk renders it, on the visitor's own screen
+            after issuing a number. Off by default.
+        minutesPerGroup:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 1
+            maximum: 60
+          description: ADR 0060. Lane id to minutes per waiting group. A lane with
+            no entry shows no estimate. Deleting a lane removes its entry.
+    RelayConnectionState:
+      type: string
+      enum:
+      - disabled
+      - connected
+      - reconnecting
+      - offline
+      - auth_error
+    KioskLane:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - waitingCount
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        waitingCount:
+          type: integer
+          minimum: 0
+    KioskChoice:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - waitingCount
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        emoji:
+          type: string
+        waitingCount:
+          type: integer
+          minimum: 0
+    KioskWaitEstimate:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      description: ADR 0060's result. Absent while that slice is unimplemented or
+        when the facility flag is off, which reads as "no estimate".
+      properties:
+        kind:
+          type: string
+          enum:
+          - soon
+          - over60
+          - minutes
+        minutes:
+          type: integer
+          minimum: 5
+          description: Present when kind is minutes.
+    AgentActor:
+      type: string
+      pattern: "^agent:[A-Za-z0-9_-]{1,16}$"
+      description: Optional on writes. Sent only by the Relay for a remote AI agent's
+        action (first 8 characters of the grant's random link id); recorded on the
+        history records the write creates, including the non-displayed tray-event
+        rows (skipped / added / completed). Absent means console. Any other value
+        is 400.
+    TicketPrintState:
+      type: string
+      enum:
+      - queued
+      - sent
+      - confirmed
+      - failed
+      - unknown
+      description: A partial or ambiguous write is unknown, not a safe automatic retry.
+        A successful write is sent, not confirmed.
+    CallTrayStatus:
+      type: string
+      enum:
+      - waiting
+      - calling
+      - active
+      - completed
+      - held
+      description: '`held` is the operator''s holding area (docs/specs/call-flow.md
+        "Hold And Cancel"): the card has left its lane and holds no queue position.
+        `destination` on a held item is the lane it was last on, not a current assignment.'
+    CallFlow:
+      type: object
+      additionalProperties: false
+      required:
+      - stages
+      properties:
+        stages:
+          type: array
+          minItems: 2
+          maxItems: 5
+          items:
+            "$ref": "#/components/schemas/CallStage"
+          description: Ordered steps a card moves through. Stage 0 is always 受付, a
+            fixed non-callable flow origin shown only as an operations marker; it
+            has no new-number queue and is never shown on the TV. A legacy sentinel
+            lane may remain in stored flow data to preserve card IDs.
+    CallAudioSelection:
+      type: object
+      additionalProperties: false
+      required:
+      - mode
+      - chimeId
+      properties:
+        mode:
+          "$ref": "#/components/schemas/CallAudioMode"
+        chimeId:
+          "$ref": "#/components/schemas/ChimeId"
+    CallStage:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - lanes
+      properties:
+        name:
+          type: string
+          minLength: 1
+        lanes:
+          type: array
+          minItems: 1
+          items:
+            "$ref": "#/components/schemas/CallLane"
+          description: Parallel lanes of this stage. Two or more share the stage's
+            colour and are told apart by their labels and by alternating its lightness
+            on the TV.
+        colour:
+          type: string
+          enum:
+          - navy
+          - slate
+          - graphite
+          - indigo
+          - blue
+          - teal
+          - green
+          - olive
+          - amber
+          - orange
+          - red
+          - plum
+          - iris
+          - sapphire
+          - azure
+          - lagoon
+          - pine
+          - jade
+          - leaf
+          - moss
+          - marigold
+          - coral
+          - rose
+          - orchid
+          description: 'The stage''s own colour. Stages are told apart by it, and
+            on the TV the parallel lanes inside one stage alternate its lightness
+            so a viewer can see where one lane''s numbers end. Absent for 受付, which
+            issues numbers and never reaches the TV -- sending one there is rejected.
+            Absent from a stage the operator has not coloured, which the TV fills
+            in rather than rejecting: a flow that has not been told what to look like
+            is still a working flow.'
+    CallAudioMode:
+      type: string
+      enum:
+      - silent
+      - chime
+      - tts
+      - chime_and_tts
+    ChimeId:
+      type: string
+      enum:
+      - quiet-01
+      - quiet-02
+      - quiet-03
+      - quiet-04
+      - quiet-05
+    CallLane:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[a-z0-9](?:[a-z0-9-]{0,126}[a-z0-9])?$"
+          description: Stable identifier. Matches destinationIds so existing call-tray
+            cards stay attached to their lane across the migration to a flow.
+        name:
+          type: string
+          minLength: 1
+        autoCallCount:
+          type: integer
+          minimum: 0
+          maximum: 9
+          default: 0
+          description: 'Auto-call floor: whenever the lane''s calling count is below
+            this, the TV calls the queue head until it is not. A top-up floor, not
+            a cap -- manual calls above it pause the automation until the count falls
+            below again. 0 means every call is manual.'
+  securitySchemes:
+    ClientToken:
+      type: http
+      scheme: bearer
+      description: client grants LAN client grant. A client with no token posts to /clients/requests
+        and receives one; staff approve it in the Console and choose a scope. A pending
+        token answers 403 grant_pending; a revoked or unknown one answers 403 grant_revoked;
+        a granted token calling outside its scope answers 403 scope_denied. The token
+        never replaces the management key, and it is never evaluated on the Relay
+        path.
